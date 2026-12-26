@@ -69,8 +69,10 @@ def authors_match(author_a, author_b):
     if a == b:
         return True
 
-    clean_a = re.sub(r'[^\w\s]', '', a)
-    clean_b = re.sub(r'[^\w\s]', '', b)
+    clean_a = re.sub(r'[^\w\s]', '', a).strip()
+    clean_b = re.sub(r'[^\w\s]', '', b).strip()
+    if not clean_a or not clean_b:
+        return False
     if clean_a == clean_b or clean_a in clean_b or clean_b in clean_a:
         return True
 

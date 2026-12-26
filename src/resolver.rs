@@ -60,6 +60,10 @@ pub fn authors_match(author_a: &str, author_b: &str) -> bool {
     let clean_a_trim = clean_a.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean_b_trim = clean_b.split_whitespace().collect::<Vec<_>>().join(" ");
 
+    if clean_a_trim.is_empty() || clean_b_trim.is_empty() {
+        return false;
+    }
+
     if clean_a_trim == clean_b_trim
         || clean_a_trim.contains(&clean_b_trim)
         || clean_b_trim.contains(&clean_a_trim)
@@ -415,5 +419,12 @@ mod tests {
     fn test_normalize_title_logic() {
         assert_eq!(normalize_title("The Daily & Co."), "the daily co");
         assert_eq!(normalize_title("Planet Money!"), "planet money");
+    }
+
+    #[test]
+    fn punctuation_only_author_does_not_match_real_publisher() {
+        assert!(!authors_match("...", "NPR"));
+        assert!(!authors_match("NPR", "-"));
+        assert!(!authors_match("---", "..."));
     }
 }

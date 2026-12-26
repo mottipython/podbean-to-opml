@@ -11,6 +11,7 @@ export function authorsMatch(a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
   const ca = clean(a), cb = clean(b);
+  if (!ca || !cb) return false;
   if (ca === cb || ca.includes(cb) || cb.includes(ca)) return true;
   const wa = new Set(ca.split(' ').filter((w) => !STOP.has(w)));
   const wb = new Set(cb.split(' ').filter((w) => !STOP.has(w)));

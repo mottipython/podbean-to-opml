@@ -5,6 +5,8 @@ import { buildOpml } from './opml.js';
 assert.ok(authorsMatch('The New York Times', 'New York Times'));
 assert.ok(authorsMatch('Vox Media', 'Vox'));
 assert.ok(!authorsMatch('BBC', 'iHeartPodcasts'));
+assert.ok(!authorsMatch('...', 'NPR'));
+assert.ok(!authorsMatch('NPR', '-'));
 assert.equal(normalizeTitle('The Daily & Co.'), 'the daily co');
 
 const mk = (...items) => async () => ({ ok: true, json: async () => ({ results: items }) });
