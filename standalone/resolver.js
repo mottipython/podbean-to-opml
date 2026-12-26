@@ -12,7 +12,7 @@ export function authorsMatch(a, b) {
   if (a === b) return true;
   const ca = clean(a), cb = clean(b);
   if (!ca || !cb) return false;
-  if (ca === cb || ca.includes(cb) || cb.includes(ca)) return true;
+  if (ca === cb) return true;
   const wa = new Set(ca.split(' ').filter((w) => !STOP.has(w)));
   const wb = new Set(cb.split(' ').filter((w) => !STOP.has(w)));
   const subset = (x, y) => [...x].every((w) => y.has(w));
@@ -57,8 +57,8 @@ export async function resolveShow(show, fetchFn = fetch) {
   const exact = [], close = [];
   for (const c of cands) {
     const name = c.collection_name.trim().toLowerCase();
-    if (name === target || normalizeTitle(c.collection_name) === norm) exact.push(c);
-    else if ([`${target}:`, `${target} -`].some((p) => name.startsWith(p)) || [`${name}:`, `${name} -`].some((p) => target.startsWith(p))) close.push(c);
+    if (name === target || (norm && normalizeTitle(c.collection_name) === norm)) exact.push(c);
+    else if (target && name && ([`${target}:`, `${target} -`].some((p) => name.startsWith(p)) || [`${name}:`, `${name} -`].some((p) => target.startsWith(p)))) close.push(c);
   }
 
   if (exact.length === 1) return pick(show, exact[0], 'Exact title match');

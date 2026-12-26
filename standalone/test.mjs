@@ -7,12 +7,16 @@ assert.ok(authorsMatch('Vox Media', 'Vox'));
 assert.ok(!authorsMatch('BBC', 'iHeartPodcasts'));
 assert.ok(!authorsMatch('...', 'NPR'));
 assert.ok(!authorsMatch('NPR', '-'));
+assert.ok(!authorsMatch('A', 'NPR Radiolab'));
 assert.equal(normalizeTitle('The Daily & Co.'), 'the daily co');
 
 const mk = (...items) => async () => ({ ok: true, json: async () => ({ results: items }) });
 const item = (n, a, f) => ({ collectionName: n, artistName: a, feedUrl: f });
 
-let r = await resolveShow({ title: 'Planet Money' }, mk(item('Planet Money', 'NPR', 'https://a/feed')));
+let r = await resolveShow({ title: '???' }, mk(item('!!!', 'X', 'https://x')));
+assert.equal(r.status, 'NotFound');
+
+r = await resolveShow({ title: 'Planet Money' }, mk(item('Planet Money', 'NPR', 'https://a/feed')));
 assert.equal(r.status, 'Resolved'); assert.equal(r.feed_url, 'https://a/feed');
 
 r = await resolveShow({ title: 'X', author: 'NPR' }, mk(item('X', 'BBC', 'https://b'), item('X', 'NPR', 'https://c')));

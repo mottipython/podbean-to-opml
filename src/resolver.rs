@@ -4,7 +4,6 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::time::Duration;
-use ureq::ResponseExt;
 
 /// Normalizes title string by stripping punctuation and redundant whitespace
 pub fn normalize_title(title: &str) -> String {
@@ -64,10 +63,7 @@ pub fn authors_match(author_a: &str, author_b: &str) -> bool {
         return false;
     }
 
-    if clean_a_trim == clean_b_trim
-        || clean_a_trim.contains(&clean_b_trim)
-        || clean_b_trim.contains(&clean_a_trim)
-    {
+    if clean_a_trim == clean_b_trim {
         return true;
     }
 
@@ -111,38 +107,103 @@ pub fn authors_match(author_a: &str, author_b: &str) -> bool {
         && (words_a.is_subset(&words_b) || words_b.is_subset(&words_a))
 }
 
+fn resolve_redirect_url(base_url: &str, location: &str) -> Option<String> {
+    let loc = location.trim();
+    if loc.is_empty() {
+        return None;
+    }
+    if loc.starts_with("http://") || loc.starts_with("https://") {
+        return Some(loc.to_string());
+    }
+    let (scheme, rest) = base_url.split_once("://")?;
+    if loc.starts_with("//") {
+        return Some(format!("{}:{}", scheme, loc));
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if loc.starts_with('/') {
+        return Some(format!("{}://{}{}", scheme, authority, loc));
+    }
+    let path_and_query = &rest[authority.len()..];
+    let path_only = path_and_query.split(['?', '#']).next().unwrap_or("");
+    let dir = match path_only.rfind('/') {
+        Some(idx) => &path_only[..=idx],
+        None => "/",
+    };
+    Some(format!("{}://{}{}{}", scheme, authority, dir, loc))
+}
+
 /// Inspects a podcast RSS feed URL over HTTP:
-/// Follows HTTP 301/308 redirects and parses <itunes:new-feed-url> to detect relocated feeds.
+/// Follows HTTP 301/308 redirects (saving only permanent moves) and <itunes:new-feed-url>.
 pub fn verify_feed_status(feed_url: &str) -> (String, bool, Option<String>) {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
-        .max_redirects(5)
+        .max_redirects(0)
+        .http_status_as_error(false)
         .build()
         .into();
 
-    match agent.get(feed_url).call() {
-        Ok(resp) => {
-            let final_url = resp.get_uri().to_string();
-            // Read up to 8KB of body to check for itunes:new-feed-url
-            let mut reader = std::io::Read::take(resp.into_body().into_reader(), 8192);
-            let mut buf = Vec::new();
-            let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
-            let snippet = String::from_utf8_lossy(&buf);
-
-            let re_new_feed = Regex::new(
-                r"(?i)<itunes:new-feed-url>\s*(https?://[^\s<]+)\s*</itunes:new-feed-url>",
-            )
+    let re_new_feed =
+        Regex::new(r"(?i)<itunes:new-feed-url>\s*(https?://[^\s<]+)\s*</itunes:new-feed-url>")
             .unwrap();
-            let new_feed = re_new_feed
-                .captures(&snippet)
-                .map(|c| c[1].trim().to_string());
+    let mut current_url = feed_url.to_string();
+    let mut permanent_url = feed_url.to_string();
 
-            let effective_url = new_feed.unwrap_or(final_url);
-            let moved = effective_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
-            (effective_url, moved, None)
+    for _hop in 0..=5 {
+        match agent.get(&current_url).call() {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    let Some(next_url) = resp
+                        .headers()
+                        .get("location")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|loc| resolve_redirect_url(&current_url, loc))
+                    else {
+                        let moved =
+                            permanent_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
+                        return (permanent_url, moved, Some(format!("HTTP {}", status)));
+                    };
+                    if status == 301 || status == 308 {
+                        permanent_url = next_url.clone();
+                    }
+                    current_url = next_url;
+                    continue;
+                }
+
+                let perm_moved =
+                    permanent_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
+                if !(200..300).contains(&status) {
+                    return (permanent_url, perm_moved, Some(format!("HTTP {}", status)));
+                }
+
+                // Read up to 8KB of body to check for itunes:new-feed-url
+                let mut reader = std::io::Read::take(resp.into_body().into_reader(), 8192);
+                let mut buf = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
+                let snippet = String::from_utf8_lossy(&buf);
+
+                let new_feed = re_new_feed
+                    .captures(&snippet)
+                    .map(|c| c[1].trim().to_string());
+
+                let effective_url = new_feed.unwrap_or(permanent_url);
+                let moved = effective_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
+                return (effective_url, moved, None);
+            }
+            Err(e) => {
+                let perm_moved =
+                    permanent_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
+                return (permanent_url, perm_moved, Some(e.to_string()));
+            }
         }
-        Err(e) => (feed_url.to_string(), false, Some(e.to_string())),
     }
+
+    let perm_moved = permanent_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
+    (
+        permanent_url,
+        perm_moved,
+        Some("Too many redirects".to_string()),
+    )
 }
 
 /// Queries Apple Podcasts Search API to resolve a show title and publisher.
@@ -252,12 +313,14 @@ pub fn search_apple_podcasts(
         let cand_lower = cand.collection_name.trim().to_lowercase();
         let cand_norm = normalize_title(&cand.collection_name);
 
-        if cand_lower == target_lower || cand_norm == norm_target {
+        if cand_lower == target_lower || (!norm_target.is_empty() && cand_norm == norm_target) {
             exact_matches.push(cand.clone());
-        } else if cand_lower.starts_with(&format!("{}:", target_lower))
-            || cand_lower.starts_with(&format!("{} -", target_lower))
-            || target_lower.starts_with(&format!("{}:", cand_lower))
-            || target_lower.starts_with(&format!("{} -", cand_lower))
+        } else if !target_lower.is_empty()
+            && !cand_lower.is_empty()
+            && (cand_lower.starts_with(&format!("{}:", target_lower))
+                || cand_lower.starts_with(&format!("{} -", target_lower))
+                || target_lower.starts_with(&format!("{}:", cand_lower))
+                || target_lower.starts_with(&format!("{} -", cand_lower)))
         {
             close_matches.push(cand.clone());
         }
@@ -421,6 +484,55 @@ mod tests {
         assert!(!authors_match("...", "NPR"));
         assert!(!authors_match("NPR", "-"));
         assert!(!authors_match("---", "..."));
+        assert!(!authors_match("A", "NPR Radiolab"));
+    }
+
+    #[test]
+    fn verify_feed_status_distinguishes_temporary_and_permanent_redirects() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let handle = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut req = [0u8; 1024];
+                let n = stream.read(&mut req).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&req[..n]);
+                let resp = if req_str.starts_with("GET /temp ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{}/target.xml\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        addr
+                    )
+                } else if req_str.starts_with("GET /perm ") {
+                    format!(
+                        "HTTP/1.1 301 Moved Permanently\r\nLocation: http://{}/target.xml\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        addr
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<rss></rss>\n".to_string()
+                };
+                stream.write_all(resp.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let temp_url = format!("http://{}/temp", addr);
+        let (eff_temp, moved_temp, err_temp) = verify_feed_status(&temp_url);
+        assert!(err_temp.is_none());
+        assert!(!moved_temp);
+        assert_eq!(eff_temp, temp_url);
+
+        let perm_url = format!("http://{}/perm", addr);
+        let (eff_perm, moved_perm, err_perm) = verify_feed_status(&perm_url);
+        assert!(err_perm.is_none());
+        assert!(moved_perm);
+        assert_eq!(eff_perm, format!("http://{}/target.xml", addr));
+
+        handle.join().unwrap();
     }
 
     #[test]
