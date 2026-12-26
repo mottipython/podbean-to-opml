@@ -21,20 +21,37 @@ const IDLE_EXIT: Duration = Duration::from_secs(5 * 60);
 
 /// Sites whose pages may post synced shows to the app (bookmarklet / console script / extension).
 fn origin_allowed(origin: &str) -> bool {
-    let host = origin.split("://").nth(1).unwrap_or("");
-    let host = host.split(':').next().unwrap_or("");
-    origin.starts_with("https://")
-        && (host == "podbean.com"
-            || host.ends_with(".podbean.com")
-            || matches!(
-                host,
-                "open.spotify.com" | "podcasts.apple.com" | "music.youtube.com"
-            ))
+    let Some(rest) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = authority
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host == "podbean.com"
+        || host.ends_with(".podbean.com")
+        || matches!(
+            host.as_str(),
+            "open.spotify.com" | "podcasts.apple.com" | "music.youtube.com"
+        )
 }
 
 fn host_is_local(host: &str) -> bool {
-    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
-    matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+    let lower = host.trim().to_ascii_lowercase();
+    let name = if let Some(after) = lower.strip_prefix('[') {
+        match after.split_once(']') {
+            Some((addr, rest)) if rest.is_empty() || rest.starts_with(':') => addr,
+            _ => "",
+        }
+    } else {
+        lower.rsplit_once(':').map_or(lower.as_str(), |(n, _)| n)
+    };
+    matches!(name, "127.0.0.1" | "localhost" | "::1")
 }
 
 /// Random per-run secret; only the page this server serves ever sees it.
@@ -456,6 +473,8 @@ mod tests {
         assert!(origin_allowed("https://www.podbean.com"));
         assert!(origin_allowed("https://open.spotify.com"));
         assert!(!origin_allowed("https://podbean.com.evil.com"));
+        assert!(!origin_allowed("https://evil.com/.podbean.com"));
+        assert!(!origin_allowed("https://evil.com/@podbean.com"));
         assert!(!origin_allowed("http://www.podbean.com"));
         assert!(!origin_allowed("https://evil.com"));
         assert!(!origin_allowed(""));
@@ -465,6 +484,10 @@ mod tests {
     fn only_loopback_hosts_are_local() {
         assert!(host_is_local("127.0.0.1:3000"));
         assert!(host_is_local("localhost"));
+        assert!(host_is_local("LOCALHOST:3000"));
+        assert!(host_is_local("[::1]"));
+        assert!(host_is_local("[::1]:3000"));
+        assert!(!host_is_local("[::1].evil.com"));
         assert!(!host_is_local("evil.com:3000"));
         assert!(!host_is_local("127.0.0.1.evil.com"));
     }
