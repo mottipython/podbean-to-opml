@@ -1,8 +1,9 @@
-// Runs on podbean.com only when the cockpit opened the tab with #podrescue=<cockpit origin>.
+// Runs on podbean.com only when the cockpit opened the tab with #podrescue=<cockpit origin>&token=<its token>.
 (async function () {
   const m = location.hash.match(/podrescue=([^&]+)/);
   if (!m) return;
   const cockpit = decodeURIComponent(m[1]);
+  const token = (location.hash.match(/token=([^&]+)/) || [])[1] || '';
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(cockpit)) return;
   history.replaceState(null, '', location.pathname + location.search);
 
@@ -42,7 +43,7 @@
     }
     const res = await fetch(`${cockpit}/api/auto-ingest`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Rescue-Token': token },
       body: JSON.stringify({ shows, source: 'podbean' }),
     });
     const data = await res.json();

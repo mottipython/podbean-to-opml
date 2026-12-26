@@ -1201,7 +1201,7 @@
         statusEl.className = 'status-banner status-warning';
         if (extensionInstalled()) {
           statusEl.innerHTML = '🔌 Opened your profile in a new tab. The extension is syncing it as the account you are logged in to. Shows appear here when it finishes.';
-          window.open(url.split('#')[0] + '#podrescue=' + encodeURIComponent(location.origin), '_blank');
+          window.open(url.split('#')[0] + '#podrescue=' + encodeURIComponent(location.origin) + '&token=' + RESCUE_TOKEN, '_blank');
           input.value = '';
         } else {
           statusEl.innerHTML = '🔒 Podbean keeps your subscriptions private to your logged-in browser, which this app cannot see. <a href="#" onclick="openModal(\'ext-modal\'); return false;">Install the browser extension</a> once and pasting your profile link will work, or use the bookmark button below.';
