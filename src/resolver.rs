@@ -106,14 +106,9 @@ pub fn authors_match(author_a: &str, author_b: &str) -> bool {
         .filter(|w| !stop_words.contains(w))
         .collect();
 
-    if !words_a.is_empty()
+    !words_a.is_empty()
         && !words_b.is_empty()
         && (words_a.is_subset(&words_b) || words_b.is_subset(&words_a))
-    {
-        return true;
-    }
-
-    false
 }
 
 /// Inspects a podcast RSS feed URL over HTTP:
