@@ -145,7 +145,10 @@ fn run_clean_opml_mode(args: &[String], pos: usize) -> Result<(), Box<dyn std::e
         }
     }
 
-    fs::write(output_path, resp.cleaned_opml)?;
+    let out_file = std::path::Path::new(output_path);
+    let tmp_file = out_file.with_extension("opml.tmp");
+    fs::write(&tmp_file, &resp.cleaned_opml)?;
+    fs::rename(&tmp_file, out_file)?;
     println!("\n[+] Cleaned OPML saved to: {}", output_path);
     println!("=================================================================");
     println!(" OPML HEALTH SUMMARY");

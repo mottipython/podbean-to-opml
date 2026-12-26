@@ -69,9 +69,11 @@ def authors_match(author_a, author_b):
     if a == b:
         return True
 
-    clean_a = re.sub(r'[^\w\s]', '', a)
-    clean_b = re.sub(r'[^\w\s]', '', b)
-    if clean_a == clean_b or clean_a in clean_b or clean_b in clean_a:
+    clean_a = re.sub(r'[^\w\s]', '', a).strip()
+    clean_b = re.sub(r'[^\w\s]', '', b).strip()
+    if not clean_a or not clean_b:
+        return False
+    if clean_a == clean_b:
         return True
 
     stop_words = {
@@ -295,9 +297,10 @@ def search_apple_podcasts(title, author=None, max_retries=5):
         cand_lower = cand_title.lower()
         cand_norm = normalize_title(cand_title)
 
-        if cand_lower == target_lower or cand_norm == norm_target:
+        if cand_lower == target_lower or (norm_target and cand_norm == norm_target):
             exact_title_matches.append(cand)
-        elif (cand_lower.startswith(target_lower + ":") or
+        elif target_lower and cand_lower and (
+              cand_lower.startswith(target_lower + ":") or
               cand_lower.startswith(target_lower + " - ") or
               target_lower.startswith(cand_lower + ":") or
               target_lower.startswith(cand_lower + " - ")):

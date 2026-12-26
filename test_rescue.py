@@ -43,6 +43,9 @@ class TestRescue(unittest.TestCase):
         # Non-matches
         self.assertFalse(authors_match("BBC", "iHeartPodcasts"))
         self.assertFalse(authors_match("NPR", "Daily Wire"))
+        self.assertFalse(authors_match("...", "NPR"))
+        self.assertFalse(authors_match("NPR", "-"))
+        self.assertFalse(authors_match("A", "NPR Radiolab"))
         self.assertFalse(authors_match(None, "NPR"))
         self.assertFalse(authors_match("NPR", None))
 
