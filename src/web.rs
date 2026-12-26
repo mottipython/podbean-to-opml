@@ -146,10 +146,12 @@ pub fn run_web_server(host: &str, port: u16) -> Result<(), Box<dyn std::error::E
             forbidden(request);
             continue;
         }
-        if url.starts_with("/api/")
-            && !is_ingest
-            && request_header(&request, "X-Rescue-Token") != token
-        {
+        let has_token = request_header(&request, "X-Rescue-Token") == token;
+        if method != "OPTIONS" && url.starts_with("/api/") && !is_ingest && !has_token {
+            forbidden(request);
+            continue;
+        }
+        if method != "OPTIONS" && is_ingest && !ingest_allowed(&origin, has_token) {
             forbidden(request);
             continue;
         }
@@ -464,9 +466,23 @@ pub fn run_web_server(host: &str, port: u16) -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+fn ingest_allowed(origin: &str, has_valid_token: bool) -> bool {
+    has_valid_token || origin_allowed(origin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ingest_rejects_foreign_origin_without_token() {
+        assert!(!ingest_allowed("https://evil.example", false));
+        assert!(!ingest_allowed("null", false));
+        assert!(!ingest_allowed("", false));
+        assert!(ingest_allowed("https://www.podbean.com", false));
+        assert!(ingest_allowed("https://open.spotify.com", false));
+        assert!(ingest_allowed("", true));
+    }
 
     #[test]
     fn only_known_podcast_sites_may_post_cross_origin() {
