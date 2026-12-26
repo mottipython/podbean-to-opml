@@ -128,11 +128,11 @@ pub fn verify_feed_status(feed_url: &str) -> (String, bool, Option<String>) {
     match agent.get(feed_url).call() {
         Ok(resp) => {
             let final_url = resp.get_uri().to_string();
-            // Read first 8KB of body to check for itunes:new-feed-url
-            let mut reader = resp.into_body().into_reader();
-            let mut buf = [0u8; 8192];
-            let n = std::io::Read::read(&mut reader, &mut buf).unwrap_or(0);
-            let snippet = String::from_utf8_lossy(&buf[..n]);
+            // Read up to 8KB of body to check for itunes:new-feed-url
+            let mut reader = std::io::Read::take(resp.into_body().into_reader(), 8192);
+            let mut buf = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut reader, &mut buf);
+            let snippet = String::from_utf8_lossy(&buf);
 
             let re_new_feed = Regex::new(
                 r"(?i)<itunes:new-feed-url>\s*(https?://[^\s<]+)\s*</itunes:new-feed-url>",
@@ -426,5 +426,43 @@ mod tests {
         assert!(!authors_match("...", "NPR"));
         assert!(!authors_match("NPR", "-"));
         assert!(!authors_match("---", "..."));
+    }
+
+    #[test]
+    fn verify_feed_status_reads_past_first_chunk() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let part1 = "<rss version=\"2.0\"><channel><title>Moved</title>\n";
+            let part2 = "<itunes:new-feed-url>https://new.example.com/rss</itunes:new-feed-url></channel></rss>\n";
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                part1.len() + part2.len(),
+                part1
+            );
+            stream.write_all(headers.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(25));
+            stream.write_all(part2.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        });
+
+        let feed_url = format!("http://{}/feed.xml", addr);
+        let (effective_url, moved, err) = verify_feed_status(&feed_url);
+        handle.join().unwrap();
+
+        assert!(err.is_none(), "unexpected error: {:?}", err);
+        assert!(
+            moved,
+            "expected moved feed, got unchanged {}",
+            effective_url
+        );
+        assert_eq!(effective_url, "https://new.example.com/rss");
     }
 }
