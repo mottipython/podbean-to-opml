@@ -133,21 +133,22 @@ pub fn generate_csv_export(items: &[ExportItem]) -> String {
     csv
 }
 
+fn extract_attr(attrs: &str, re: &Regex) -> Option<String> {
+    re.captures(attrs)
+        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .map(|m| unescape_xml(m.as_str()))
+}
+
 pub fn parse_opml_feeds(opml_content: &str) -> Vec<ExportItem> {
     let mut items = Vec::new();
-    let re_outline = Regex::new(r#"<outline\b([^>]+)>"#).unwrap();
-    let re_xml_url = Regex::new(r#"xmlUrl=["']([^"']+)["']"#).unwrap();
-    let re_text = Regex::new(r#"(?:text|title)=["']([^"']+)["']"#).unwrap();
+    let re_outline = Regex::new(r#"<outline\b((?:[^>"']|"[^"]*"|'[^']*')+)/?>"#).unwrap();
+    let re_xml_url = Regex::new(r#"(?:^|\s)xmlUrl\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
+    let re_text = Regex::new(r#"(?:^|\s)(?:text|title)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap();
 
     for cap in re_outline.captures_iter(opml_content) {
         let attrs = &cap[1];
-        if let Some(xml_cap) = re_xml_url.captures(attrs) {
-            let feed_url = unescape_xml(&xml_cap[1]);
-            let title = if let Some(text_cap) = re_text.captures(attrs) {
-                unescape_xml(&text_cap[1])
-            } else {
-                feed_url.clone()
-            };
+        if let Some(feed_url) = extract_attr(attrs, &re_xml_url) {
+            let title = extract_attr(attrs, &re_text).unwrap_or_else(|| feed_url.clone());
             if !feed_url.is_empty() {
                 items.push(ExportItem { title, feed_url });
             }
@@ -156,28 +157,48 @@ pub fn parse_opml_feeds(opml_content: &str) -> Vec<ExportItem> {
     items
 }
 
+fn is_definitive_dead_error(err: &str) -> bool {
+    err == "HTTP 404" || err == "HTTP 410"
+}
+
 pub fn clean_opml(opml_content: &str) -> CleanOpmlResponse {
+    clean_opml_with(opml_content, crate::resolver::verify_feed_status)
+}
+
+pub fn clean_opml_with<F>(opml_content: &str, mut verify_fn: F) -> CleanOpmlResponse
+where
+    F: FnMut(&str) -> (String, bool, Option<String>),
+{
     let raw_items = parse_opml_feeds(opml_content);
     let mut items = Vec::new();
     let mut alive_count = 0;
     let mut moved_count = 0;
     let mut dead_count = 0;
+    let mut dropped_count = 0;
     let mut cleaned_export_items = Vec::new();
 
     for item in raw_items {
-        let (current_url, was_moved, err) = crate::resolver::verify_feed_status(&item.feed_url);
+        let (current_url, was_moved, err) = verify_fn(&item.feed_url);
         let is_alive = err.is_none();
+        let keep_in_export = is_alive
+            || err
+                .as_deref()
+                .is_some_and(|msg| !is_definitive_dead_error(msg));
         if is_alive {
             alive_count += 1;
             if was_moved {
                 moved_count += 1;
             }
+        } else {
+            dead_count += 1;
+        }
+        if keep_in_export {
             cleaned_export_items.push(ExportItem {
                 title: item.title.clone(),
                 feed_url: current_url.clone(),
             });
         } else {
-            dead_count += 1;
+            dropped_count += 1;
         }
 
         items.push(CleanOpmlItemResult {
@@ -190,7 +211,7 @@ pub fn clean_opml(opml_content: &str) -> CleanOpmlResponse {
         });
     }
 
-    let cleaned_opml = generate_opml_xml(&cleaned_export_items, dead_count);
+    let cleaned_opml = generate_opml_xml(&cleaned_export_items, dropped_count);
 
     CleanOpmlResponse {
         items,
@@ -253,13 +274,33 @@ mod tests {
   <body>
     <outline text="The Daily" title="The Daily" type="rss" xmlUrl="https://feeds.simplecast.com/54nAGcIl" />
     <outline text="Radiolab &amp; More" xmlUrl="https://feeds.wnyc.org/radiolab" />
+    <outline text="Harry's Show" xmlUrl='https://example.com/harrys.rss' />
   </body>
 </opml>"#;
         let feeds = parse_opml_feeds(sample_opml);
-        assert_eq!(feeds.len(), 2);
+        assert_eq!(feeds.len(), 3);
         assert_eq!(feeds[0].title, "The Daily");
         assert_eq!(feeds[0].feed_url, "https://feeds.simplecast.com/54nAGcIl");
         assert_eq!(feeds[1].title, "Radiolab & More");
         assert_eq!(feeds[1].feed_url, "https://feeds.wnyc.org/radiolab");
+        assert_eq!(feeds[2].title, "Harry's Show");
+        assert_eq!(feeds[2].feed_url, "https://example.com/harrys.rss");
+    }
+
+    #[test]
+    fn clean_opml_keeps_feeds_on_temporary_errors() {
+        let sample_opml = r#"<opml version="1.0"><body>
+<outline text="Transient Show" xmlUrl="https://example.com/503.rss" />
+<outline text="Gone Show" xmlUrl="https://example.com/404.rss" />
+</body></opml>"#;
+        let resp = clean_opml_with(sample_opml, |url| {
+            if url.contains("503") {
+                (url.to_string(), false, Some("HTTP 503".to_string()))
+            } else {
+                (url.to_string(), false, Some("HTTP 404".to_string()))
+            }
+        });
+        assert!(resp.cleaned_opml.contains("Transient Show"));
+        assert!(!resp.cleaned_opml.contains("Gone Show"));
     }
 }
