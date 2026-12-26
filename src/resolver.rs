@@ -147,6 +147,7 @@ pub fn verify_feed_status(feed_url: &str) -> (String, bool, Option<String>) {
             .unwrap();
     let mut current_url = feed_url.to_string();
     let mut permanent_url = feed_url.to_string();
+    let mut all_permanent = true;
 
     for _hop in 0..=5 {
         match agent.get(&current_url).call() {
@@ -163,7 +164,9 @@ pub fn verify_feed_status(feed_url: &str) -> (String, bool, Option<String>) {
                             permanent_url.trim_end_matches('/') != feed_url.trim_end_matches('/');
                         return (permanent_url, moved, Some(format!("HTTP {}", status)));
                     };
-                    if status == 301 || status == 308 {
+                    // A permanent hop after a temporary one says nothing about the address we have.
+                    all_permanent &= matches!(status, 301 | 308);
+                    if all_permanent {
                         permanent_url = next_url.clone();
                     }
                     current_url = next_url;
@@ -497,7 +500,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
 
         let handle = thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..7 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut req = [0u8; 1024];
                 let n = stream.read(&mut req).unwrap_or(0);
@@ -505,6 +508,11 @@ mod tests {
                 let resp = if req_str.starts_with("GET /temp ") {
                     format!(
                         "HTTP/1.1 302 Found\r\nLocation: http://{}/target.xml\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        addr
+                    )
+                } else if req_str.starts_with("GET /mixed ") {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{}/perm\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                         addr
                     )
                 } else if req_str.starts_with("GET /perm ") {
@@ -531,6 +539,9 @@ mod tests {
         assert!(err_perm.is_none());
         assert!(moved_perm);
         assert_eq!(eff_perm, format!("http://{}/target.xml", addr));
+
+        let mixed_url = format!("http://{}/mixed", addr);
+        assert_eq!(verify_feed_status(&mixed_url), (mixed_url, false, None));
 
         handle.join().unwrap();
     }
